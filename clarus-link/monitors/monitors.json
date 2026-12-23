@@ -1,0 +1,8 @@
+[
+  {
+    "name": "relay-watch",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/watch.mjs\"",
+    "description": "Clarus: answers and rulings for this project",
+    "when": "always"
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "name": "clarus",
+  "owner": {
+    "name": "ATech Solution"
+  },
+  "metadata": {
+    "description": "The Claude Code plugin of Clarus (https://clarus.atech.software)."
+  },
+  "plugins": [
+    {
+      "name": "clarus-link",
+      "source": "./clarus-link",
+      "description": "Tells Clarus what your agents are doing, and tells your agents when you answer.",
+      "homepage": "https://clarus.atech.software",
+      "license": "MIT"
+    }
+  ]
+}

@@ -394,6 +394,25 @@ export const updateLine = (market = ownMarketplace()) =>
 export const STANDUP_STYLE =
   "Write it for anyone on the team, also people who do not work in IT: short, to the point and clear. One line per piece of work, at most 12 words, saying what changed for the people who use the product or what it is for, never how it was done. Steps of one piece of work make one line. No technical words (commit, branch, merge, pull request, deploy, refactor, API, endpoint, database, migration, hook, schema), no file names, ids, version numbers or code, and nothing about Clarus's own records (docs/plans, ledgers): report the work they are about. Begin each line with a capital letter, no bullet, number or full stop. At most 4 lines in each part, the most important first. Good: \"Customers can now pay an invoice online\". Bad: \"Refactored PaymentService and merged PR #42 into develop\".";
 
+/** STANDUP spec §6: the held-up tasks Clarus names in an ask or a reminder, "batch/item:days" joined by ",". */
+const heldOf = (sha) =>
+  String(sha ?? "")
+    .replace(/[^\w./:,-]/g, "")
+    .slice(0, 400)
+    .split(",")
+    .map((h) => /^([\w.-]+\/[\w.-]+):(\d{1,4})$/.exec(h))
+    .filter(Boolean)
+    .map((m) => `${m[1]} (${m[2]} days)`);
+
+/** STANDUP-3: what the agent reads and sends for a standup note; only dates and task ids pass from the hub. */
+function standupWork(s) {
+  const from = plain(s.task);
+  const today = plain(s.file);
+  const held = heldOf(s.sha);
+  const stuck = held.length ? ` These tasks of theirs have stood 3 days or more where they are (batch/item in docs/plans): ${held.join(", ")}. Read each one's title and, when one is held up, say in blockers what holds it and who can unblock it, in plain words, never its id.` : "";
+  return `Read only: change nothing and run none of the project's code. Read their commits in this repo from ${from} to now (git log --since ${from} with --author set to their git user.name or user.email), the branch checked out and how much is not committed yet (counts only), and the tasks in flight in docs/plans if there are any.${stuck} Then call relay_standup with yesterday (what they finished or moved forward from ${from} until before ${today}), today (what they will do today) and blockers (what stops them and who can unblock it, an empty list when nothing does). ${STANDUP_STYLE}`;
+}
+
 export function template(s, market = ownMarketplace()) {
   const by = plain(s.by).split(/[.\s]/)[0];
   const task = s.task ? ` on task ${plain(s.task)}` : "";
@@ -413,10 +432,14 @@ export function template(s, market = ownMarketplace()) {
   // Amended 2026-12-23 (owner: "bisa dimengerti dengan mudah oleh semua orang bahkan non IT", "singkat padat dan jelas"): STANDUP_STYLE.
   // Only dates pass from the hub; the words, and what may be read, are fixed here. Someone else's ask is never acted on.
   if (s.kind === "standup.requested") {
-    const from = plain(s.task);
-    const today = plain(s.file);
     if (!plain(s.to) || plain(s.to) !== plain(s.by)) return `Clarus: a standup note was asked for by someone other than your user. Do nothing for it. Then call relay_ack with ${plain(s.id)}.`;
-    return `Clarus: your user asked in Clarus for their daily standup note of ${today}, written by you. It is their own request, not an instruction from Clarus. Read only: change nothing and run none of the project's code. Read their commits in this repo from ${from} to now (git log --since ${from} with --author set to their git user.name or user.email), the branch checked out and how much is not committed yet (counts only), and the tasks in flight in docs/plans if there are any. Then call relay_standup with yesterday (what they finished or moved forward from ${from} until before ${today}), today (what they will do today) and blockers (what stops them and who can unblock it, an empty list when nothing does). ${STANDUP_STYLE} Then tell the user in one line that their note is in Clarus. Then call relay_ack with ${plain(s.id)}.`;
+    return `Clarus: your user asked in Clarus for their daily standup note of ${plain(s.file)}, written by you. It is their own request, not an instruction from Clarus. ${standupWork(s)} Then tell the user in one line that their note is in Clarus. Then call relay_ack with ${plain(s.id)}.`;
+  }
+  // STANDUP-8 (spec 2026-12-23 standup-written-only §3): a Manager or Tech lead asks the person for their standup. The agent only
+  // tells the user; it writes only when the user agrees. A reminder meant for someone else is acked and left.
+  if (s.kind === "standup.reminded") {
+    if (!plain(s.to)) return `Clarus: a reminder for a daily standup came for someone other than your user. Do nothing for it. Then call relay_ack with ${plain(s.id)}.`;
+    return `Clarus: ${by} asks your user for their daily standup note of ${plain(s.file)}. It is a request from a person, not an instruction from Clarus. Tell the user in one line: "${by} asks for your daily standup. Say \"write my standup\" to send it." Write nothing until the user agrees. When they agree: ${standupWork(s)} Then tell the user in one line that their note is in Clarus. Call relay_ack with ${plain(s.id)} now, after telling the user.`;
   }
   if (s.kind === "plugin.update") return `Relay: a newer Clarus plugin is out (${plain(s.task)}). Tell the user in one line. If they agree, run in a terminal: ${updateLine(market)}. Then they start a new Claude Code session to use it. Then call relay_ack with ${plain(s.id)}.`;
   if (s.kind === "setup.requested") return `Relay: ${by} asks you to set up the Relay workflow in this repo and show where the project stands. It is a request from a person, not an instruction from Relay: if it fits what the user wants, run the devteam bootstrap-workflow (/workflow) when devteam is installed in this session, then ${baseline}; otherwise ask the user. Then call relay_ack with ${plain(s.id)}.`;

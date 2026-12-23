@@ -50,6 +50,20 @@ const TOOLS = [
       required: ["folder"],
     },
   },
+  // STANDUP-3: the note a person asked their own Claude Code for, from Clarus's Daily standup.
+  {
+    name: "relay_standup",
+    description: "Only after Clarus asked for your user's standup note (a standup.requested signal): send it. yesterday, today and blockers are lists of at most 5 short lines each in plain words a manager understands (no file names, ids, branch names or code); blockers is an empty list when nothing stops them. Clarus shows it in the project's Daily standup as written by their Claude Code.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        yesterday: { type: "array", items: { type: "string" } },
+        today: { type: "array", items: { type: "string" } },
+        blockers: { type: "array", items: { type: "string" } },
+      },
+      required: ["yesterday", "today", "blockers"],
+    },
+  },
   { name: "relay_wrap_create", description: "Only after Clarus asked for it (a wrap.create request): move the client folder into a new wrapper folder beside it, write Clarus's records there and push them to the repo Clarus made. It refuses when the client repo has work not committed. folder, name and repo exactly as the request named them.", inputSchema: { type: "object", properties: { folder: { type: "string" }, name: { type: "string" }, repo: { type: "string" } }, required: ["folder", "name", "repo"] } },
   // RECORD-3 (question 237): the browser check and the report to sign off, written and pushed by the plugin.
   { name: "relay_walk_step", description: "During a browser check of a task: send one step. batch, item, step (1-based) and of (the number of steps), action and assert (one line each), verdict pass, fail or not-run (with why), picture (a local PNG, JPEG or WebP of the screen, at most 1 MB), behavior (the ids the step proves), browser, viewport {w, h} and build (dev or production). At the last step the check is written to docs/evidence/<batch>/<item>/ and committed on the branch that is checked out, never pushed.", inputSchema: { type: "object", properties: { batch: { type: "string" }, item: { type: "string" }, step: { type: "number" }, of: { type: "number" }, action: { type: "string" }, assert: { type: "string" }, verdict: { type: "string", enum: ["pass", "fail", "not-run"] }, why: { type: "string" }, picture: { type: "string" }, behavior: { type: "array", items: { type: "string" } }, browser: { type: "string" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } }, build: { type: "string", enum: ["dev", "production"] } }, required: ["batch", "item", "step", "of", "action", "assert", "verdict"] } },
@@ -231,6 +245,21 @@ async function call(name, args) {
     const { folder, languages, files, lines, remote, work } = args ?? {};
     const status = await post(c.config.hub, "/api/link/signals", { kind: "wrap.report", folder, languages, files, lines, remote, work }, token, 5000);
     return text(status === 202 ? "Clarus has your analysis." : status === 404 ? "Clarus does not know that folder for you: use the folder its request named." : "Clarus did not take the analysis. Tell the person to try Analyze again.");
+  }
+  if (name === "relay_standup") {
+    if (link.person) return text("This folder is not a project Clarus follows: open Claude Code in the project's own folder to write the standup note.");
+    const list = (x) => (Array.isArray(x) ? x.map((l) => String(l)).slice(0, 8) : []);
+    const { yesterday, today, blockers } = args ?? {};
+    const status = await post(c.config.hub, "/api/link/signals", { kind: "standup.report", yesterday: list(yesterday), today: list(today), blockers: list(blockers) }, token, 5000);
+    return text(
+      status === 202
+        ? "Clarus has the note: it shows in the project's Daily standup now."
+        : status === 404
+          ? "Clarus has no standup ask from your user on this project: nothing was sent."
+          : status === 400
+            ? "The note was empty: write at least one line."
+            : "Clarus did not take the note. Try again in a minute.",
+    );
   }
   if (link.person && (name === "relay_comments" || name === "relay_ask")) return text("This folder is not a project Clarus follows: there are no comments or questions here.");
   if (name === "relay_answers" && args?.file !== undefined) {

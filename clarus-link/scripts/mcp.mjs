@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { addBacklog, itemState, recordRoot, recordTask, startBatch, taskState } from "./records.mjs";
 import { wrapClient } from "./wrap.mjs";
 import { signoff, walkStep } from "./proof.mjs";
-import { PERSON_KEY, RESHOW_MS, addAllowRule, allowRule, clarusChanges, context, forgetEarlier, forgetQuestion, forgetSession, git, helperUp, helperWait, linkToken, nextNumber, notes, outbox, post, sessionToken, template } from "./lib.mjs";
+import { PERSON_KEY, RESHOW_MS, addAllowRule, allowRule, clarusChanges, context, forgetEarlier, forgetQuestion, forgetSession, git, helperUp, helperWait, linkToken, nextNumber, notes, outbox, post, sessionToken, STANDUP_STYLE, template } from "./lib.mjs";
 
 /** CLIENT-1: the folder a session speaks for: the top of its repo, else where Claude Code started. */
 const folderOf = (cwd) => git(cwd, "rev-parse", "--show-toplevel") || cwd;
@@ -53,7 +53,7 @@ const TOOLS = [
   // STANDUP-3: the note a person asked their own Claude Code for, from Clarus's Daily standup.
   {
     name: "relay_standup",
-    description: "Only after Clarus asked for your user's standup note (a standup.requested signal): send it. yesterday, today and blockers are lists of at most 5 short lines each in plain words a manager understands (no file names, ids, branch names or code); blockers is an empty list when nothing stops them. Clarus shows it in the project's Daily standup as written by their Claude Code.",
+    description: `Only after Clarus asked for your user's standup note (a standup.requested signal): send it. yesterday, today and blockers are lists of lines; blockers says what stops them and who can unblock it, and is an empty list when nothing does. ${STANDUP_STYLE} Clarus shows it in the project's Daily standup as written by their Claude Code.`,
     inputSchema: {
       type: "object",
       properties: {

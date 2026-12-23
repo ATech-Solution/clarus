@@ -353,7 +353,9 @@ export function earlierWords(e, name, folder) {
 export function updatedTo(dir) {
   try {
     const own = JSON.parse(readFileSync(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8")).version;
-    const list = JSON.parse(readFileSync(join(dir, "plugins/installed_plugins.json"), "utf8")).plugins?.["clarus-link@relay"];
+    // PLUGIN-9: from the public marketplace clarus, else from relay (before the move).
+    const all = JSON.parse(readFileSync(join(dir, "plugins/installed_plugins.json"), "utf8")).plugins ?? {};
+    const list = all["clarus-link@clarus"] ?? all["clarus-link@relay"];
     const now = (Array.isArray(list) ? list : []).find((x) => x?.scope === "user")?.version;
     if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(now ?? "")) return undefined;
     const [a, b] = [own.split(".").map(Number), now.split(".").map(Number)];

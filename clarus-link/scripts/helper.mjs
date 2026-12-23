@@ -740,9 +740,35 @@ export function waiters() {
 
 // ---------------------------------------------------------------- HELPER-7 (spec 2026-12-16 §4): the plugin updates itself
 
-const PLUGIN = "clarus-link@relay";
-/** The only two commands the helper ever runs to update: Clarus names a version, never a command. */
-export const UPDATE_COMMANDS = [["plugin", "marketplace", "update", "relay"], ["plugin", "update", PLUGIN, "--scope", "user"]];
+/** PLUGIN-9 (batch 2026-12-23-clarus-for-everyone): the plugin comes from the public marketplace `clarus`; `relay` was ATech's private repo. */
+const PLUGIN = "clarus-link@clarus";
+const OLD_PLUGIN = "clarus-link@relay";
+const PUBLIC_REPO = "ATech-Solution/clarus";
+/** The two commands of an update: Clarus names a version, never a command. */
+export const UPDATE_COMMANDS = [["plugin", "marketplace", "update", "clarus"], ["plugin", "update", PLUGIN, "--scope", "user"]];
+/**
+ * PLUGIN-9: the only other commands the helper ever runs, once, on a computer that still has the plugin from `relay`: the public
+ * marketplace added and the plugin installed from it (both say "already" when done before), the old one uninstalled, and the old
+ * marketplace taken away (the one step whose failure is no failure: nothing runs from it any more).
+ */
+export const MOVE_COMMANDS = {
+  add: ["plugin", "marketplace", "add", PUBLIC_REPO],
+  install: ["plugin", "install", PLUGIN, "--scope", "user"],
+  uninstall: ["plugin", "uninstall", OLD_PLUGIN, "--scope", "user"],
+  forget: ["plugin", "marketplace", "remove", "relay"],
+};
+
+/** What this computer needs, by what Claude Code has installed: the move from `relay` (then every step it still lacks), else an update. */
+export function updateCommands(dir) {
+  if (!installedPlugin(dir, OLD_PLUGIN)) return UPDATE_COMMANDS;
+  const here = installedPlugin(dir);
+  const known = readJson(join(dir, "plugins/known_marketplaces.json"), {}) ?? {};
+  return [
+    ...(here ? UPDATE_COMMANDS : [MOVE_COMMANDS.add, MOVE_COMMANDS.install]),
+    MOVE_COMMANDS.uninstall,
+    ...(Object.hasOwn(known, "relay") ? [MOVE_COMMANDS.forget] : []),
+  ];
+}
 const UPDATE = "clarus-link/update.json";
 const UPDATE_LOCK = "clarus-link/update.lock";
 const UPDATE_TRIES = 3;
@@ -756,9 +782,9 @@ const older = (a, b) => {
   return false;
 };
 
-/** The plugin Claude Code has installed for this person (user scope): its version and folder. Undefined: none. */
-export function installedPlugin(dir) {
-  const list = readJson(join(dir, "plugins/installed_plugins.json"), {})?.plugins?.[PLUGIN];
+/** The plugin Claude Code has installed for this person (user scope), from `clarus` unless named: its version and folder. Undefined: none. */
+export function installedPlugin(dir, id = PLUGIN) {
+  const list = readJson(join(dir, "plugins/installed_plugins.json"), {})?.plugins?.[id];
   const e = Array.isArray(list) ? list.find((x) => x?.scope === "user") : undefined;
   return e && VERSION.test(e.version ?? "") && typeof e.installPath === "string" ? { version: e.version, path: e.installPath } : undefined;
 }
@@ -812,14 +838,16 @@ function lockUpdate(dir, now) {
 
 /**
  * HELPER-7: Clarus named its newest plugin (`latest`) and the person's switch is on. An older installed plugin is updated with the
- * two fixed commands, then this helper's own copy is replaced by the new one, after the new one answered. "restart": the new copy is
+ * two fixed commands (a plugin still from `relay` moves to `clarus` with the fixed move, PLUGIN-9), then this helper's own copy is replaced by the new one, after the new one answered. "restart": the new copy is
  * in place and this process must end; "done": this is the new one's first look. Three tries an hour apart, then it stays failed, with why, until a newer version or an
  * update made by hand. A failure leaves everything as it was.
  */
 export async function selfUpdate({ dir, latest, on, running, now = Date.now(), run = realRun, probe = realProbe, claude = findClaude(dir) }) {
   if (!on || typeof latest !== "string" || !VERSION.test(latest) || !VERSION.test(running ?? "")) return undefined;
   const held = readJson(join(dir, UPDATE), {});
-  if (!older(running, latest)) {
+  // PLUGIN-9: a computer still on the plugin from `relay` moves, even when that one is the newest already.
+  const moving = Boolean(installedPlugin(dir, OLD_PLUGIN));
+  if (!older(running, latest) && !moving) {
     // After a failed one it was the person's own command: no "updated by itself" then.
     if (held?.state === "failed" && !older(running, held.to)) rmSync(join(dir, UPDATE), { force: true });
     else if (held?.state === "trying" && !older(running, held.to)) {
@@ -828,10 +856,11 @@ export async function selfUpdate({ dir, latest, on, running, now = Date.now(), r
     }
     return undefined;
   }
-  const state = held?.to === latest ? held : { to: latest, tries: 0 };
+  // The move counts its own tries: an update to this version just done is no try of it.
+  const state = held?.to === latest && Boolean(held.move) === moving ? held : { to: latest, tries: 0 };
   const behind = () => {
     const i = installedPlugin(dir);
-    return !i || older(i.version, latest);
+    return !i || older(i.version, latest) || Boolean(installedPlugin(dir, OLD_PLUGIN));
   };
   const asks = behind();
   if (asks && (state.tries >= UPDATE_TRIES || now - (state.tried ?? -Infinity) < UPDATE_AGAIN_MS)) return undefined;
@@ -840,7 +869,7 @@ export async function selfUpdate({ dir, latest, on, running, now = Date.now(), r
   const unlock = lockUpdate(dir, now);
   if (!unlock) return undefined;
   const tries = asks ? (state.tries ?? 0) + 1 : (state.tries ?? 0);
-  const next = { to: latest, tries, at: now, ...(asks ? { tried: now } : state.tried ? { tried: state.tried } : {}) };
+  const next = { to: latest, tries, at: now, ...(asks ? { tried: now } : state.tried ? { tried: state.tried } : {}), ...(moving ? { move: true } : {}) };
   const fail = (why) => {
     writeUpdate(dir, { ...next, ...(asks ? {} : { placed: now }), state: !asks || tries >= UPDATE_TRIES ? "failed" : "trying", why });
     return "failed";
@@ -850,10 +879,10 @@ export async function selfUpdate({ dir, latest, on, running, now = Date.now(), r
     if (asks) {
       if (!claude) return fail("no-claude");
       let said = "";
-      for (const args of UPDATE_COMMANDS) {
+      for (const args of updateCommands(dir)) {
         const r = await run(claude, args);
         said += r.said ?? "";
-        if (!r.ok) return fail(r.missing ? "no-claude" : NO_ACCESS.test(r.said ?? "") ? "no-access" : "failed");
+        if (!r.ok && args !== MOVE_COMMANDS.forget) return fail(r.missing ? "no-claude" : NO_ACCESS.test(r.said ?? "") ? "no-access" : "failed");
       }
       if (behind()) return fail(NO_ACCESS.test(said) ? "no-access" : "failed");
     }

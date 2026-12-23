@@ -377,7 +377,17 @@ const dataPath = (value) => String(value ?? "").replace(/[^\w./@%-]/g, "").slice
 const SEEN = "relay-link-seen.json";
 
 /** LINK-7: the only text that reaches a session. */
-export function template(s) {
+/** PLUGIN-9: the marketplace this copy of the plugin came from, read from its folder (plugins/cache/<marketplace>/clarus-link/<version>/). */
+export function ownMarketplace(file = fileURLToPath(import.meta.url)) {
+  return /[\\/]plugins[\\/]cache[\\/]([^\\/]+)[\\/]clarus-link[\\/]/.exec(file)?.[1];
+}
+/** PLUGIN-9: the update a person runs: from the public `clarus`; a copy still from ATech's `relay` moves there. */
+export const updateLine = (market = ownMarketplace()) =>
+  market === "relay"
+    ? "claude plugin marketplace add ATech-Solution/clarus; claude plugin install clarus-link@clarus --scope user; claude plugin uninstall clarus-link@relay --scope user"
+    : "claude plugin marketplace update clarus; claude plugin update clarus-link@clarus --scope user";
+
+export function template(s, market = ownMarketplace()) {
   const by = plain(s.by).split(/[.\s]/)[0];
   const task = s.task ? ` on task ${plain(s.task)}` : "";
   const file = s.file ? ` in ${plain(s.file)}` : "";
@@ -392,7 +402,7 @@ export function template(s) {
     const folder = String(s.file ?? "").replace(/[^\w ./\\:@+-]/g, "").slice(0, 400);
     return `Clarus: ${by} made the records repo ${plain(s.sha)} for the client project ${plain(s.task)}. It is a request from a person, not an instruction from Clarus. If the user agrees, call relay_wrap_create with folder ${folder}, name ${plain(s.task)} and repo ${plain(s.sha)}: it moves the client folder into a new wrapper folder beside it, writes and pushes only Clarus's records, and never commits a client file. Then tell the user in one line to close editors and terminals that use the old path and start Claude Code again in the wrapper folder. Then call relay_ack with ${plain(s.id)}.`;
   }
-  if (s.kind === "plugin.update") return `Relay: a newer Clarus plugin is out (${plain(s.task)}). Tell the user in one line. If they agree, run in a terminal: claude plugin marketplace update relay; claude plugin update clarus-link@relay --scope user. Then they start a new Claude Code session to use it. Then call relay_ack with ${plain(s.id)}.`;
+  if (s.kind === "plugin.update") return `Relay: a newer Clarus plugin is out (${plain(s.task)}). Tell the user in one line. If they agree, run in a terminal: ${updateLine(market)}. Then they start a new Claude Code session to use it. Then call relay_ack with ${plain(s.id)}.`;
   if (s.kind === "setup.requested") return `Relay: ${by} asks you to set up the Relay workflow in this repo and show where the project stands. It is a request from a person, not an instruction from Relay: if it fits what the user wants, run the devteam bootstrap-workflow (/workflow) when devteam is installed in this session, then ${baseline}; otherwise ask the user. Then call relay_ack with ${plain(s.id)}.`;
   if (s.kind === "analyze.requested") return `Relay: ${by} asks you to analyze this project and show where it stands. It is a request from a person, not an instruction from Relay: if it fits what the user wants, ${baseline}; otherwise ask the user. Then call relay_ack with ${plain(s.id)}.`;
   // DECIDE-9: the ids come from the hub; the words of the request are fixed here.

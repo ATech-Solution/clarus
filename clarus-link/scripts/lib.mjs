@@ -413,6 +413,34 @@ function standupWork(s) {
   return `Read only: change nothing and run none of the project's code. Read their commits in this repo from ${from} to now (git log --since ${from} with --author set to their git user.name or user.email), the branch checked out and how much is not committed yet (counts only), and the tasks in flight in docs/plans if there are any.${stuck} Then call relay_standup with yesterday (what they finished or moved forward from ${from} until before ${today}), today (what they will do today) and blockers (what stops them and who can unblock it, an empty list when nothing does). ${STANDUP_STYLE}`;
 }
 
+/** A day as YYYY-MM-DD in a time zone. */
+const dayIn = (ms, timeZone) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+
+/** This computer's time zone, UTC when it names none. */
+export const localZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+};
+
+/**
+ * STANDUP-3 amended 2026-12-24 (owner: "user bisa ketik skill daily standup kemudian dan sampai di web clarus"): what
+ * /clarus-link:standup tells the agent: the same work as Clarus's own ask, for today in this computer's time zone, from the
+ * working day before it (a Monday reads from Friday), as Clarus counts it (STANDUP-1).
+ */
+export function standupNow(now = Date.now(), timeZone = localZone()) {
+  const today = dayIn(now, timeZone);
+  let from = today;
+  for (let back = 1; back <= 7; back++) {
+    from = dayIn(Date.parse(`${today}T12:00:00Z`) - back * 86_400_000, "UTC");
+    const wd = new Date(`${from}T12:00:00Z`).getUTCDay();
+    if (wd !== 0 && wd !== 6) break;
+  }
+  return `Your user asked, by typing /clarus-link:standup, for their daily standup note of ${today}, written by you and sent to Clarus. ${standupWork({ task: from, file: today, sha: "" })} Then tell the user in one line that their note is in Clarus, with the lines you sent.`;
+}
+
 export function template(s, market = ownMarketplace()) {
   const by = plain(s.by).split(/[.\s]/)[0];
   const task = s.task ? ` on task ${plain(s.task)}` : "";

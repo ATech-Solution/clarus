@@ -621,6 +621,69 @@ export function startFor(dir, repo, { spawnFn = spawn } = {}) {
   }
 }
 
+/**
+ * STANDUP-3 amended 2026-12-24 (batch 2026-12-24-standup-without-session; owner: "kan seharusnya bisa tanpa sesi aktif"): the
+ * person pressed Ask my Claude Code for their standup on `repo`. Claude Code is started in the background, with no window, in a
+ * folder this person's own sessions used for that project (one Claude Code already trusts), to run /clarus-link:standup with only
+ * the tools that command allows (its own script, read-only git, relay_standup); at most STANDUP_RUN_MS, one at a time per
+ * project. It runs on the person's own Claude plan. Clarus hears "writing", or at once why it could not ("no-folder",
+ * "no-claude", "failed"); the lines reach Clarus through relay_standup.
+ */
+export const STANDUP_TOOLS = ["Bash(node:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git config:*)", "Bash(git branch:*)", "mcp__plugin_clarus-link_clarus-link__relay_standup"];
+export const STANDUP_RUN_MS = 4 * 60_000;
+const standupsWriting = new Set();
+export function standupFor(dir, repo, ask, { spawnFn = spawn, say = (state) => void sayStandup(dir, ask, state), claude = findClaude(dir), runMs = STANDUP_RUN_MS } = {}) {
+  if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof ask !== "string" || !/^[\w-]{1,64}$/.test(ask)) return undefined;
+  const notes = Object.values(readJson(join(dir, SESSIONS), {}));
+  const folder = notes.find((n) => n?.repo === repo && typeof n.folder === "string" && existsSync(n.folder))?.folder;
+  const tell = (state) => {
+    say(state);
+    return state;
+  };
+  if (!folder) return tell("no-folder");
+  if (!claude) return tell("no-claude");
+  if (standupsWriting.has(repo)) return tell("writing");
+  const { cmd, shell } = shellFor(claude);
+  let child;
+  try {
+    child = spawnFn(cmd, ["-p", "/clarus-link:standup", "--allowedTools", ...STANDUP_TOOLS], { cwd: folder, stdio: "ignore", shell });
+  } catch {
+    return tell("failed");
+  }
+  standupsWriting.add(repo);
+  let over = false;
+  const end = (ok) => {
+    if (over) return;
+    over = true;
+    clearTimeout(stop);
+    standupsWriting.delete(repo);
+    if (!ok) say("failed");
+  };
+  const stop = setTimeout(() => {
+    try {
+      child?.kill?.();
+    } catch {
+      // It ended already.
+    }
+    end(false);
+  }, runMs);
+  stop.unref?.();
+  child?.on?.("error", () => end(false));
+  child?.on?.("exit", (code) => end(code === 0));
+  return tell("writing");
+}
+
+/** What this computer did with a standup ask, to Clarus with its pairing token; a lost answer leaves Clarus's own clock. */
+async function sayStandup(dir, ask, state) {
+  const config = readJson(join(dir, CONFIG), {});
+  if (!config.hub || !config.device) return;
+  try {
+    await fetch(`${config.hub}/api/helper/standup`, { method: "POST", headers: { authorization: `Bearer ${config.device}`, "content-type": "application/json" }, body: JSON.stringify({ ask, state }), signal: AbortSignal.timeout(10_000) });
+  } catch {
+    // Clarus says it itself when the time is over.
+  }
+}
+
 /** H1: the login item of each system, as data (the tests read it; `installHelper` writes it). */
 export function loginItem(platform, { home, node, script, uid }) {
   const run = `"${node}" "${script}" run`;
@@ -974,6 +1037,15 @@ async function link(dir, onCheck, onSignal = () => {}) {
                 if (typeof repo === "string" && REPO.test(repo)) onSignal(repo);
               } catch {
                 // A signal Clarus could not have sent.
+              }
+            }
+            // STANDUP-3 amended 2026-12-24: the person asked for their standup; its data is the project's name and the ask's id.
+            if (/^event: standup$/m.test(block)) {
+              try {
+                const { repo, ask } = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "{}");
+                standupFor(dir, repo, ask);
+              } catch {
+                // A standup Clarus could not have sent.
               }
             }
             // REACH-8: a start, for one project; its data is the project's name only.
